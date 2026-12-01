@@ -1090,7 +1090,34 @@ static bool mem_writeb_checked_dcx64_pagefault(PhysPt address, Bitu val) {
 	});
 }
 
-static void dyn_read_word(DynReg * addr,DynReg * dst,bool dword,bool release=false) {
+// Keep unchecked stack operations on the original unchecked memory APIs.
+// Only the direct, same-page TLB access is shared with checked operations.
+template <typename T, T (*read)(LinearPt)>
+static bool dyn_read_unchecked(LinearPt address,T *dst) {
+	*dst=read(address);
+	return false;
+}
+template <typename T, T (*read)(LinearPt)>
+static bool dyn_read_unchecked_pagefault(LinearPt address,T *dst) {
+	DYN_PAGEFAULT_CHECK({
+		*dst=read(address);
+		return false;
+	});
+}
+template <typename T, void (*write)(LinearPt,T)>
+static bool dyn_write_unchecked(LinearPt address,Bitu val) {
+	write(address,(T)val);
+	return false;
+}
+template <typename T, void (*write)(LinearPt,T)>
+static bool dyn_write_unchecked_pagefault(LinearPt address,Bitu val) {
+	DYN_PAGEFAULT_CHECK({
+		write(address,(T)val);
+		return false;
+	});
+}
+
+static void dyn_read_word(DynReg * addr,DynReg * dst,bool dword,bool release=false,bool checked=true) {
 	DynState callstate;
 	uint8_t tmp;
 
@@ -1128,14 +1155,23 @@ static void dyn_read_word(DynReg * addr,DynReg * dst,bool dword,bool release=fal
 	opcode(gendst->index,dword).setea(tmp,gensrc->index).Emit8(0x8B);
 	uint8_t* jmp_loc = gen_create_jump();
 
+	void *unchecked = nullptr;
+	if (!checked) {
+		if (dword) unchecked = use_dynamic_core_with_paging
+			? (void*)dyn_read_unchecked_pagefault<uint32_t,mem_readd>
+			: (void*)dyn_read_unchecked<uint32_t,mem_readd>;
+		else unchecked = use_dynamic_core_with_paging
+			? (void*)dyn_read_unchecked_pagefault<uint16_t,mem_readw>
+			: (void*)dyn_read_unchecked<uint16_t,mem_readw>;
+	}
 	gen_fill_branch(page_brk);
-	gen_load_imm(tmp, (Bitu)(dword
+	gen_load_imm(tmp, (Bitu)(!checked ? unchecked : dword
 		?(void*)(use_dynamic_core_with_paging ? mem_unalignedreadd_checked_pagefault : mem_unalignedreadd_checked)
 		:(void*)(use_dynamic_core_with_paging ? mem_unalignedreadw_checked_pagefault : mem_unalignedreadw_checked)));
 	uint8_t* page_jmp = gen_create_short_jump();
 
 	gen_fill_branch(nomap);
-	gen_load_imm(tmp, (Bitu)(dword
+	gen_load_imm(tmp, (Bitu)(!checked ? unchecked : dword
 		?(void*)(use_dynamic_core_with_paging ? mem_readd_checked_dcx64_pagefault : mem_readd_checked_dcx64)
 		:(void*)(use_dynamic_core_with_paging ? mem_readw_checked_dcx64_pagefault : mem_readw_checked_dcx64)));
 	gen_fill_short_jump(page_jmp);
@@ -1149,7 +1185,7 @@ static void dyn_read_word(DynReg * addr,DynReg * dst,bool dword,bool release=fal
 	gen_load_imm(ARG1_REG, (Bitu)dst->data);
 	gen_call_ptr(NULL, tmp);
 	if (use_dynamic_core_with_paging) dyn_check_pagefault();
-	dyn_check_bool_exception_al();
+	if (checked) dyn_check_bool_exception_al();
 
 	dyn_synchstate(&callstate);
 	dst->flags |= DYNFLG_CHANGED;
@@ -1202,7 +1238,7 @@ static void dyn_read_byte(DynReg * addr,DynReg * dst,bool high,bool release=fals
 	gen_fill_jump(jmp_loc);
 }
 
-static void dyn_write_word(DynReg * addr,DynReg * val,bool dword,bool release=false) {
+static void dyn_write_word(DynReg * addr,DynReg * val,bool dword,bool release=false,bool checked=true) {
 	DynState callstate;
 	uint8_t tmp;
 
@@ -1237,13 +1273,22 @@ static void dyn_write_word(DynReg * addr,DynReg * val,bool dword,bool release=fa
 	opcode(genval->index,dword).setea(tmp,gendst->index).Emit8(0x89);
 	uint8_t* jmp_loc = gen_create_jump();
 
+	void *unchecked = nullptr;
+	if (!checked) {
+		if (dword) unchecked = use_dynamic_core_with_paging
+			? (void*)dyn_write_unchecked_pagefault<uint32_t,mem_writed>
+			: (void*)dyn_write_unchecked<uint32_t,mem_writed>;
+		else unchecked = use_dynamic_core_with_paging
+			? (void*)dyn_write_unchecked_pagefault<uint16_t,mem_writew>
+			: (void*)dyn_write_unchecked<uint16_t,mem_writew>;
+	}
 	gen_fill_branch(page_brk);
-	gen_load_imm(tmp, (Bitu)(dword
+	gen_load_imm(tmp, (Bitu)(!checked ? unchecked : dword
 		?(void*)(use_dynamic_core_with_paging ? mem_unalignedwrited_checked_pagefault : mem_unalignedwrited_checked)
 		:(void*)(use_dynamic_core_with_paging ? mem_unalignedwritew_checked_pagefault : mem_unalignedwritew_checked)));
 	uint8_t* page_jmp = gen_create_short_jump();
 	gen_fill_branch(nomap);
-	gen_load_imm(tmp, (Bitu)(dword
+	gen_load_imm(tmp, (Bitu)(!checked ? unchecked : dword
 		?(void*)(use_dynamic_core_with_paging ? mem_writed_checked_dcx64_pagefault : mem_writed_checked_dcx64)
 		:(void*)(use_dynamic_core_with_paging ? mem_writew_checked_dcx64_pagefault : mem_writew_checked_dcx64)));
 	gen_fill_short_jump(page_jmp);
@@ -1255,7 +1300,7 @@ static void dyn_write_word(DynReg * addr,DynReg * val,bool dword,bool release=fa
 	gen_load_arg_reg(1, val, dword ? "d":"w");
 	gen_call_ptr(NULL, tmp);
 	if (use_dynamic_core_with_paging) dyn_check_pagefault();
-	dyn_check_bool_exception_al();
+	if (checked) dyn_check_bool_exception_al();
 	dyn_synchstate(&callstate);
 	gen_fill_jump(jmp_loc);
 }
@@ -1327,12 +1372,16 @@ static void dyn_push_unchecked(DynReg * dynreg) {
 	gen_dop_word_var(DOP_AND,true,DREG(ESP),&cpu.stack.notmask);
 	gen_dop_word(DOP_OR,true,DREG(ESP),DREG(STACK));
 	gen_dop_word(DOP_ADD,true,DREG(STACK),DREG(SS));
+#if defined(X86_INLINED_MEMACCESS) && C_TARGETCPU == X86_64
+	dyn_write_word(DREG(STACK),dynreg,decode.big_op,true,false);
+#else
 	if (decode.big_op) {
 		dyn_call_function_pagefault_check((void *)&mem_writed,"%Drd%Dd",DREG(STACK),dynreg);
 	} else {
 		//Can just push the whole 32-bit word as operand
 		dyn_call_function_pagefault_check((void *)&mem_writew,"%Drd%Dd",DREG(STACK),dynreg);
 	}
+#endif
 }
 
 static void dyn_push(DynReg * dynreg) {
@@ -1343,6 +1392,9 @@ static void dyn_push(DynReg * dynreg) {
 	gen_dop_word_var(DOP_AND,true,DREG(NEWESP),&cpu.stack.notmask);
 	gen_dop_word(DOP_OR,true,DREG(NEWESP),DREG(STACK));
 	gen_dop_word(DOP_ADD,true,DREG(STACK),DREG(SS));
+#if defined(X86_INLINED_MEMACCESS) && C_TARGETCPU == X86_64
+	dyn_write_word_release(DREG(STACK),dynreg,decode.big_op);
+#else
 	if (decode.big_op) {
 		dyn_call_function_pagefault_check((void *)&mem_writed_checked,"%Drd%Dd",DREG(STACK),dynreg);
 	} else {
@@ -1350,6 +1402,7 @@ static void dyn_push(DynReg * dynreg) {
 		dyn_call_function_pagefault_check((void *)&mem_writew_checked,"%Drd%Dd",DREG(STACK),dynreg);
 	}
 	dyn_check_bool_exception_al();
+#endif
 	/* everything was ok, change register now */
 	gen_dop_word(DOP_MOV,true,DREG(ESP),DREG(NEWESP));
 	gen_releasereg(DREG(NEWESP));
@@ -1360,6 +1413,13 @@ static void dyn_pop(DynReg * dynreg,bool checked=true) {
 	gen_dop_word(DOP_MOV,true,DREG(STACK),DREG(ESP));
 	gen_dop_word_var(DOP_AND,true,DREG(STACK),&cpu.stack.mask);
 	gen_dop_word(DOP_ADD,true,DREG(STACK),DREG(SS));
+#if defined(X86_INLINED_MEMACCESS) && C_TARGETCPU == X86_64
+	// Read into the address scratch register before changing the guest
+	// destination, including SP/ESP. The slow path can still fault.
+	dyn_read_word(DREG(STACK),DREG(STACK),decode.big_op,false,checked);
+	gen_dop_word(DOP_MOV,decode.big_op,dynreg,DREG(STACK));
+	gen_releasereg(DREG(STACK));
+#else
 	if (checked) {
 		if (decode.big_op) {
 			dyn_call_function_pagefault_check((void *)&mem_readd_checked,"%Drd%Ip",DREG(STACK),&core_dyn.readdata);
@@ -1368,6 +1428,16 @@ static void dyn_pop(DynReg * dynreg,bool checked=true) {
 		}
 		dyn_check_bool_exception_al();
 		gen_mov_host(&core_dyn.readdata,dynreg,decode.big_op?4:2);
+	} else if (use_dynamic_core_with_paging) {
+		// Do not commit the helper's result to a guest register until
+		// the page-fault check has succeeded. A caught fault returns zero.
+		if (decode.big_op) {
+			dyn_call_function_pagefault_check((void *)&mem_readd,"%Rd%Drd",DREG(STACK),DREG(STACK));
+		} else {
+			dyn_call_function_pagefault_check((void *)&mem_readw,"%Rd%Drd",DREG(STACK),DREG(STACK));
+		}
+		gen_dop_word(DOP_MOV,decode.big_op,dynreg,DREG(STACK));
+		gen_releasereg(DREG(STACK));
 	} else {
 		if (decode.big_op) {
 			dyn_call_function_pagefault_check((void *)&mem_readd,"%Rd%Drd",dynreg,DREG(STACK));
@@ -1375,6 +1445,7 @@ static void dyn_pop(DynReg * dynreg,bool checked=true) {
 			dyn_call_function_pagefault_check((void *)&mem_readw,"%Rw%Drd",dynreg,DREG(STACK));
 		}
 	}
+#endif
 	if (dynreg!=DREG(ESP)) {
 		gen_lea(DREG(STACK),DREG(ESP),nullptr,0,decode.big_op?4:2);
 		gen_dop_word_var(DOP_AND,true,DREG(STACK),&cpu.stack.mask);

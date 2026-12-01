@@ -261,7 +261,7 @@ AC_ARG_ENABLE(x11,AC_HELP_STRING([--disable-x11],[Don't enable X11 integration])
 dnl Optimize for speed by default
 AC_ARG_ENABLE(optimize,AC_HELP_STRING([--disable-optimize],[Don't enable compiler optimizations]))
 
-dnl FIXME: Remove default "-O2" set by some autotools versions. TODO: check availability of sed.
+dnl FIXME: Remove default "-O3" set by some autotools versions. TODO: check availability of sed.
 CFLAGS=["`echo $CFLAGS' ' | sed -e 's/-O[^ ]* //g'`"]
 CXXFLAGS=["`echo $CXXFLAGS' ' | sed -e 's/-O[^ ]* //g'`"]
 
@@ -270,8 +270,8 @@ if test x$enable_optimize != xno; then
 	    CFLAGS="$CFLAGS -Os"
 	    CXXFLAGS="$CXXFLAGS -Os"
     else
-	    CFLAGS="$CFLAGS -O2"
-	    CXXFLAGS="$CXXFLAGS -O2"
+	    CFLAGS="$CFLAGS -O3"
+	    CXXFLAGS="$CXXFLAGS -O3"
     fi
 fi
 
